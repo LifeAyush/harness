@@ -57,3 +57,28 @@ def test_default_store_is_in_memory(client):
 
     assert isinstance(client.app.state.store, InMemoryEventStore)
     assert client.post("/v1/runs", json={"task": "x"}).json()["run_id"]
+
+
+def test_events_endpoint_returns_ordered_events(client):
+    run_id = client.post("/v1/runs", json={"task": "Which Python files contain FastAPI endpoints?"}).json()["run_id"]
+    res = client.get(f"/v1/runs/{run_id}/events")
+    assert res.status_code == 200
+    body = res.json()
+    assert body["run_id"] == run_id
+    events = body["events"]
+    assert [e["sequence_number"] for e in events] == list(range(len(events)))
+    assert events[0]["type"] == "session_created" and events[-1]["type"] == "session_completed"
+    assert events[-1]["stop_reason"] == "final_answer"
+    assert all(e["session_id"] == run_id for e in events)
+
+
+def test_events_endpoint_unknown_run_is_404(client):
+    res = client.get("/v1/runs/does-not-exist/events")
+    assert res.status_code == 404
+
+
+def test_events_endpoint_only_returns_that_runs_events(client):
+    a = client.post("/v1/runs", json={"task": "first"}).json()["run_id"]
+    b = client.post("/v1/runs", json={"task": "second"}).json()["run_id"]
+    assert a != b
+    assert {e["session_id"] for e in client.get(f"/v1/runs/{a}/events").json()["events"]} == {a}
