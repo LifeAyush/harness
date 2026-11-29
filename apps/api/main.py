@@ -14,7 +14,7 @@ import os
 from contextlib import asynccontextmanager
 from typing import Any
 
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, HTTPException, Request
 from pydantic import BaseModel, Field
 
 from apps.factory import build_model, build_registry, build_store
@@ -75,3 +75,12 @@ async def create_run(body: RunRequest, request: Request):
         usage={"prompt": state.usage.prompt_tokens, "completion": state.usage.completion_tokens},
         steps=[s.to_dict() for s in state.steps],
     )
+
+
+@app.get("/v1/runs/{run_id}/events")
+async def get_run_events(run_id: str, request: Request):
+    """The run's events in sequence order. 404 if the store has none for this id."""
+    events = request.app.state.store.read(run_id)
+    if not events:
+        raise HTTPException(status_code=404, detail=f"no events for run {run_id!r}")
+    return {"run_id": run_id, "events": [e.model_dump(mode="json") for e in events]}

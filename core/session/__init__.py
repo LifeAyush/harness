@@ -11,6 +11,7 @@ from core.session.events import (
     ToolCallFailed,
     ToolCallRequested,
 )
+from core.session.replay import IncompleteRunError, ReplayedRun, UnknownRunError, rebuild, replay
 from core.session.store import (
     EventStore,
     InMemoryEventStore,
@@ -24,6 +25,11 @@ __all__ = [
     "Event",
     "EventAdapter",
     "EventStore",
+    "IncompleteRunError",
+    "ReplayedRun",
+    "UnknownRunError",
+    "rebuild",
+    "replay",
     "InMemoryEventStore",
     "ModelCallCompleted",
     "ModelCallRequested",

@@ -8,7 +8,7 @@ An agent runtime built from first principles: the infrastructure that turns an L
 Agent capability ≈ model + harness + environment + state
 ```
 
-**Status: Phase 1 of 8, the agent loop.** The roadmap is in [docs/overview.md](docs/overview.md). Later phases add event-sourced sessions, tool workers, a Docker sandbox, a context engine, subagents, plugins and a distributed deployment.
+**Status: Phase 2 of 8, event-sourced sessions (replay done; resume and crash recovery not yet).** The roadmap is in [docs/overview.md](docs/overview.md). Later phases add tool workers, a Docker sandbox, a context engine, subagents, plugins and a distributed deployment.
 
 ## What works now
 
@@ -19,8 +19,9 @@ Agent capability ≈ model + harness + environment + state
   - `OpenAICompatibleProvider` works with DeepSeek (default), OpenAI, or any `/chat/completions` server with tool calling. It retries 429 and 5xx responses, and maps dotted tool names to wire-safe ones and back.
   - `ScriptedModel` replays fixed turns, for tests.
   - `DemoModel` follows a hard-coded plan for the example task, so everything runs without an API key. It pattern-matches source; it doesn't reason.
-- **Event log** ([core/session/](core/session/), [docs/phase2.md](docs/phase2.md)). Each run appends typed events (`session_created`, `model_call_*`, `tool_call_*`, `session_completed` with the stop reason) to an `EventStore`. The default is in-memory; `HARNESS_EVENT_STORE=sqlite` (or `--event-store sqlite` on the CLI) persists them to a SQLite file. Replay and resume are not built yet.
-- **API and CLI.** `POST /v1/runs` and `python -m apps.cli` both return the answer, the stop reason, token usage and the full step trace (the API also returns a `run_id`).
+- **Event log** ([core/session/](core/session/), [docs/phase2.md](docs/phase2.md)). Each run appends typed events (`session_created`, `model_call_*`, `tool_call_*`, `session_completed` with the stop reason) to an `EventStore`. The default is in-memory; `HARNESS_EVENT_STORE=sqlite` (or `--event-store sqlite` on the CLI) persists them to a SQLite file.
+- **Replay** ([core/session/replay.py](core/session/replay.py)). `replay(store, run_id)` rebuilds a run's result (answer, stop reason, error, iteration count, token usage and step trace) from its stored events alone, without calling a model or a tool. Tests check that the replayed result equals the live one for demo and scripted runs, including failed tool calls, a run that hit its limit, and a SQLite file reopened after the run. The replayed trace has no per-step timings, since the log doesn't store them. Resume after a crash is not built yet.
+- **API and CLI.** `POST /v1/runs` and `python -m apps.cli` both return the answer, the stop reason, token usage and the full step trace (the API also returns a `run_id`). `GET /v1/runs/{run_id}/events` returns that run's events in order, or 404 for an unknown run. With the default in-memory store, runs are only readable until the process exits.
 
 Not verified yet: a live run against a real model. The provider is tested against a mocked HTTP transport only.
 

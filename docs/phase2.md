@@ -1,6 +1,6 @@
 # Phase 2 — Event-Sourced Sessions
 
-- **Status:** Planning
+- **Status:** In progress (event log, SQLite store and replay done; resume not yet)
 - **Goal:** Move from an ephemeral agent to a persistent runtime.
 - **Prev:** [phase1.md](phase1.md) · **Next:** [phase3.md](phase3.md)
 
@@ -104,7 +104,9 @@ Minimum event taxonomy: `user_message`, `model_response`, `tool_call`, `tool_res
 - `core/agent/loop.py` appends every step to an injected `EventStore` (in-memory by default) under a `session_id` returned as `run_id` by the API. The step trace in the API/CLI response is still built the Phase 1 way, alongside the events.
 - Config: `HARNESS_EVENT_STORE=memory|sqlite` and `HARNESS_EVENT_DB` for the API; `--event-store` and `--event-db` for the CLI. The default stays in-memory.
 - Deviation from the plan above: storage starts with SQLite instead of PostgreSQL, so the log persists without an external service or a new dependency. The `EventStore` interface is the same, so a PostgreSQL store can slot in later.
-- Not yet: resume, replay from events, an endpoint to read a run's events. The completion criteria below stay unchecked until they work end to end.
+- `core/session/replay.py`: `replay(store, run_id)` folds a run's events into a `ReplayedRun` (answer, stop reason, error, iterations, token usage, step trace) without calling a model or a tool. It raises `UnknownRunError` for a run with no events and `IncompleteRunError` for one with no `session_completed`. The step trace has `index`, `kind` and `data` but no `started_at`/`duration_ms`, because the log keeps only an event timestamp, not per-step timing. Tests assert the replayed result equals the live one.
+- `GET /v1/runs/{run_id}/events` returns the run's ordered events (404 if there are none). Only the SQLite store keeps events across a process restart.
+- Not yet: resume. Nothing rebuilds the model context from events and continues a run, so there is no crash recovery or protection against repeating tool effects. A run that stopped before `session_completed` can be read through the endpoint but not replayed. The completion criteria below stay unchecked except where noted.
 
 ## 4. Core Flow
 
@@ -178,10 +180,10 @@ Implementation notes:
 
 We can:
 
-- [ ] create a session
-- [ ] execute the agent with every important step persisted
+- [x] create a session
+- [x] execute the agent with every important step persisted
 - [ ] crash mid-run (process kill)
-- [ ] restart and load events
+- [x] restart and load events (SQLite store; `replay` and the events endpoint read them back)
 - [ ] resume execution without duplicating tool effects
 - [ ] reconstruct context for the model from events alone
 
