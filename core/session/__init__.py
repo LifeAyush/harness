@@ -8,11 +8,13 @@ from core.session.events import (
     RunLimits,
     SessionCompleted,
     SessionCreated,
+    SessionResumed,
     ToolCallCompleted,
     ToolCallFailed,
     ToolCallRequested,
 )
-from core.session.replay import IncompleteRunError, ReplayedRun, UnknownRunError, rebuild, replay
+from core.session.history import InvalidLogError, RunHistory, UnknownRunError, read_history
+from core.session.replay import IncompleteRunError, ReplayedRun, rebuild, replay
 from core.session.store import (
     EventStore,
     InMemoryEventStore,
@@ -27,9 +29,12 @@ __all__ = [
     "EventAdapter",
     "EventStore",
     "IncompleteRunError",
+    "InvalidLogError",
     "ReplayedRun",
+    "RunHistory",
     "RunLimits",
     "UnknownRunError",
+    "read_history",
     "rebuild",
     "replay",
     "InMemoryEventStore",
@@ -41,6 +46,7 @@ __all__ = [
     "SQLiteEventStore",
     "SessionCompleted",
     "SessionCreated",
+    "SessionResumed",
     "ToolCallCompleted",
     "ToolCallFailed",
     "ToolCallRequested",

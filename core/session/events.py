@@ -11,6 +11,9 @@ Lifecycle of a run::
         tool_call_requested -> tool_call_completed | tool_call_failed
         ...
     session_completed (stop reason)
+
+A run that was interrupted has no session_completed. Resuming it appends
+session_resumed and carries on in the same log.
 """
 
 from __future__ import annotations
@@ -86,6 +89,14 @@ class ToolCallFailed(_EventBase):
     error: str
 
 
+class SessionResumed(_EventBase):
+    """A process took over an interrupted run."""
+
+    type: Literal["session_resumed"] = "session_resumed"
+    # What the user chose for a tool call that may already have run, if they were asked.
+    choice: Literal["rerun", "skip"] | None = None
+
+
 class SessionCompleted(_EventBase):
     type: Literal["session_completed"] = "session_completed"
     stop_reason: Literal["final_answer", "max_iterations", "timeout", "token_budget", "model_error"]
@@ -100,6 +111,7 @@ Event = Annotated[
     | ToolCallRequested
     | ToolCallCompleted
     | ToolCallFailed
+    | SessionResumed
     | SessionCompleted,
     Field(discriminator="type"),
 ]
