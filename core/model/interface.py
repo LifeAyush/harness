@@ -23,6 +23,14 @@ class ToolCall:
     # registry reports it back to the model instead of crashing the loop.
     arguments_error: str | None = None
 
+    def to_dict(self) -> dict[str, Any]:
+        """JSON-ready form for the step trace and the event log. ``arguments_error``
+        appears only when it is set, so a broken call can't pass for an empty one."""
+        out: dict[str, Any] = {"id": self.id, "name": self.name, "arguments": self.arguments}
+        if self.arguments_error is not None:
+            out["arguments_error"] = self.arguments_error
+        return out
+
 
 @dataclass(frozen=True)
 class Message:

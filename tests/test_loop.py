@@ -147,6 +147,27 @@ async def test_events_for_a_run_with_one_tool_call():
     assert (events[-1].stop_reason, events[-1].answer, events[-1].error) == ("final_answer", "done", None)
 
 
+async def test_broken_arguments_are_logged_as_broken_not_empty():
+    store = InMemoryEventStore()
+    broken = ToolCall("c1", "echo", None, arguments_error="Expecting value")
+    state = await run("go", ScriptedModel([calls(broken), answer("ok")]), ToolRegistry([Echo()]), store=store)
+    events = store.read(state.session_id)
+    assert events[2].tool_calls == [
+        {"id": "c1", "name": "echo", "arguments": None, "arguments_error": "Expecting value"}
+    ]
+    assert events[3].type == "tool_call_requested" and events[3].arguments is None
+
+
+async def test_limits_are_saved_with_the_run():
+    store = InMemoryEventStore()
+    state = await run("go", ScriptedModel([answer("ok")]), ToolRegistry(), Limits(3, 4.5, 600), store=store)
+    assert store.read(state.session_id)[0].limits.model_dump() == {
+        "max_iterations": 3,
+        "timeout_s": 4.5,
+        "max_tokens": 600,
+    }
+
+
 async def test_tool_error_is_recorded_as_a_failed_call():
     store = InMemoryEventStore()
     model = ScriptedModel([calls(call("boom")), answer("gave up")])

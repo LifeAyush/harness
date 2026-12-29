@@ -17,13 +17,14 @@ from __future__ import annotations
 import asyncio
 import time
 import uuid
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 
 from core.agent.agent import DEFAULT_SYSTEM_PROMPT, AgentState, StopReason
 from core.model.interface import Message, ModelError, ModelProvider
 from core.session.events import (
     ModelCallCompleted,
     ModelCallRequested,
+    RunLimits,
     SessionCompleted,
     SessionCreated,
     ToolCallCompleted,
@@ -68,7 +69,7 @@ async def run(
     state = AgentState.start(task, system_prompt)
     state.session_id = session_id or uuid.uuid4().hex
     log = _Log(store if store is not None else InMemoryEventStore(), state.session_id)
-    log.emit(SessionCreated, task=task, system_prompt=system_prompt)
+    log.emit(SessionCreated, task=task, system_prompt=system_prompt, limits=RunLimits(**asdict(limits)))
     try:
         await asyncio.wait_for(_loop(state, model, registry, limits, log), timeout=limits.timeout_s)
     except asyncio.TimeoutError:
@@ -113,7 +114,7 @@ async def _loop(state: AgentState, model: ModelProvider, registry: ToolRegistry,
             {
                 "iteration": state.iteration,
                 "content": reply.content,
-                "tool_calls": [{"id": c.id, "name": c.name, "arguments": c.arguments} for c in reply.tool_calls],
+                "tool_calls": [c.to_dict() for c in reply.tool_calls],
                 "usage": {"prompt": response.usage.prompt_tokens, "completion": response.usage.completion_tokens},
             },
         )
@@ -122,7 +123,7 @@ async def _loop(state: AgentState, model: ModelProvider, registry: ToolRegistry,
             ModelCallCompleted,
             iteration=state.iteration,
             content=reply.content,
-            tool_calls=[{"id": c.id, "name": c.name, "arguments": c.arguments} for c in reply.tool_calls],
+            tool_calls=[c.to_dict() for c in reply.tool_calls],
             prompt_tokens=response.usage.prompt_tokens,
             completion_tokens=response.usage.completion_tokens,
         )
@@ -135,7 +136,7 @@ async def _loop(state: AgentState, model: ModelProvider, registry: ToolRegistry,
         # Sequential for now; Phase 3 moves tool execution onto workers.
         for call in reply.tool_calls:
             started = time.time()
-            log.emit(ToolCallRequested, call_id=call.id, name=call.name, arguments=call.arguments or {})
+            log.emit(ToolCallRequested, call_id=call.id, name=call.name, arguments=call.arguments)
             result = await registry.dispatch(call)
             if result.is_error:
                 log.emit(ToolCallFailed, call_id=call.id, name=call.name, error=result.content)

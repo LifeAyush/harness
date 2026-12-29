@@ -1,6 +1,9 @@
+import asyncio
+
 import pytest
 
 from core.agent.loop import Limits, run
+from core.model.interface import ModelError, ModelProvider, ToolCall
 from core.model.scripted import DemoModel, ScriptedModel, answer, call, calls
 from core.session import (
     IncompleteRunError,
@@ -77,6 +80,40 @@ async def test_replay_of_a_run_that_hit_its_limit():
     replayed = replay(store, state.session_id)
     assert replayed.stop_reason == "max_iterations" and replayed.answer is None
     assert replayed_result(replayed) == live_result(state)
+
+
+class Failing(ModelProvider):
+    name = "failing"
+
+    async def complete(self, messages, tools):
+        raise ModelError("upstream 500")
+
+
+class Hanging(ModelProvider):
+    name = "hanging"
+
+    async def complete(self, messages, tools):
+        await asyncio.sleep(5)
+
+
+@pytest.mark.parametrize("model, stop", [(Failing(), "model_error"), (Hanging(), "timeout")])
+async def test_replay_counts_a_model_call_that_never_completed(model, stop):
+    store = InMemoryEventStore()
+    state = await run("go", model, ToolRegistry(), Limits(timeout_s=0.05), store=store)
+    replayed = replay(store, state.session_id)
+    assert (replayed.stop_reason, replayed.iterations) == (stop, 1)
+    assert replayed_result(replayed) == live_result(state)
+
+
+async def test_replay_keeps_broken_tool_arguments(tmp_path):
+    broken = ToolCall("c1", "echo", None, arguments_error="Expecting value")
+    store = SQLiteEventStore(tmp_path / "events.db")
+    state = await run("go", ScriptedModel([calls(broken), answer("ok")]), ToolRegistry([Echo()]), store=store)
+    replayed = replay(store, state.session_id)
+    store.close()
+    assert replayed_result(replayed) == live_result(state)
+    assert replayed.steps[0]["data"]["tool_calls"][0]["arguments_error"] == "Expecting value"
+    assert replayed.steps[1]["data"]["arguments"] is None
 
 
 async def test_replay_from_a_reopened_sqlite_file(tmp_path, fs_registry):
