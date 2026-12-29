@@ -49,7 +49,7 @@ class ModelCallCompleted(_EventBase):
     type: Literal["model_call_completed"] = "model_call_completed"
     iteration: int = Field(ge=1)
     content: str | None = None
-    tool_calls: list[dict[str, Any]] = Field(default_factory=list)  # {id, name, arguments}
+    tool_calls: list[dict[str, Any]] = Field(default_factory=list)  # ToolCall.to_dict()
     prompt_tokens: int = Field(default=0, ge=0)
     completion_tokens: int = Field(default=0, ge=0)
 
@@ -58,7 +58,7 @@ class ToolCallRequested(_EventBase):
     type: Literal["tool_call_requested"] = "tool_call_requested"
     call_id: str
     name: str
-    arguments: dict[str, Any] = Field(default_factory=dict)
+    arguments: dict[str, Any] | None = Field(default_factory=dict)  # None: the model sent something that isn't a JSON object
 
 
 class ToolCallCompleted(_EventBase):

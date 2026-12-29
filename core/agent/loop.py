@@ -113,7 +113,7 @@ async def _loop(state: AgentState, model: ModelProvider, registry: ToolRegistry,
             {
                 "iteration": state.iteration,
                 "content": reply.content,
-                "tool_calls": [{"id": c.id, "name": c.name, "arguments": c.arguments} for c in reply.tool_calls],
+                "tool_calls": [c.to_dict() for c in reply.tool_calls],
                 "usage": {"prompt": response.usage.prompt_tokens, "completion": response.usage.completion_tokens},
             },
         )
@@ -122,7 +122,7 @@ async def _loop(state: AgentState, model: ModelProvider, registry: ToolRegistry,
             ModelCallCompleted,
             iteration=state.iteration,
             content=reply.content,
-            tool_calls=[{"id": c.id, "name": c.name, "arguments": c.arguments} for c in reply.tool_calls],
+            tool_calls=[c.to_dict() for c in reply.tool_calls],
             prompt_tokens=response.usage.prompt_tokens,
             completion_tokens=response.usage.completion_tokens,
         )
@@ -135,7 +135,7 @@ async def _loop(state: AgentState, model: ModelProvider, registry: ToolRegistry,
         # Sequential for now; Phase 3 moves tool execution onto workers.
         for call in reply.tool_calls:
             started = time.time()
-            log.emit(ToolCallRequested, call_id=call.id, name=call.name, arguments=call.arguments or {})
+            log.emit(ToolCallRequested, call_id=call.id, name=call.name, arguments=call.arguments)
             result = await registry.dispatch(call)
             if result.is_error:
                 log.emit(ToolCallFailed, call_id=call.id, name=call.name, error=result.content)
