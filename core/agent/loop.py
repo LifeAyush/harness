@@ -17,13 +17,14 @@ from __future__ import annotations
 import asyncio
 import time
 import uuid
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 
 from core.agent.agent import DEFAULT_SYSTEM_PROMPT, AgentState, StopReason
 from core.model.interface import Message, ModelError, ModelProvider
 from core.session.events import (
     ModelCallCompleted,
     ModelCallRequested,
+    RunLimits,
     SessionCompleted,
     SessionCreated,
     ToolCallCompleted,
@@ -68,7 +69,7 @@ async def run(
     state = AgentState.start(task, system_prompt)
     state.session_id = session_id or uuid.uuid4().hex
     log = _Log(store if store is not None else InMemoryEventStore(), state.session_id)
-    log.emit(SessionCreated, task=task, system_prompt=system_prompt)
+    log.emit(SessionCreated, task=task, system_prompt=system_prompt, limits=RunLimits(**asdict(limits)))
     try:
         await asyncio.wait_for(_loop(state, model, registry, limits, log), timeout=limits.timeout_s)
     except asyncio.TimeoutError:

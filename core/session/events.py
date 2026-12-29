@@ -33,10 +33,21 @@ class _EventBase(BaseModel):
     created_at: datetime = Field(default_factory=_now)
 
 
+class RunLimits(BaseModel):
+    """The limits a run started with, so a later process can keep to them."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    max_iterations: int
+    timeout_s: float
+    max_tokens: int
+
+
 class SessionCreated(_EventBase):
     type: Literal["session_created"] = "session_created"
     task: str
     system_prompt: str
+    limits: RunLimits | None = None  # None in logs written before limits were saved
 
 
 class ModelCallRequested(_EventBase):
