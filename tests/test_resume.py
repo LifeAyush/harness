@@ -24,6 +24,8 @@ from core.session import (
     InMemoryEventStore,
     InvalidLogError,
     SequenceRewriteError,
+    ModelCallCompleted,
+    ModelCallRequested,
     SessionCreated,
     SessionResumed,
     SQLiteEventStore,
@@ -198,6 +200,17 @@ async def test_broken_arguments_are_not_run_as_an_empty_call_on_resume():
         sent: list[str] = []
         state = await resume("r", ScriptedModel([answer("ok")]), ToolRegistry([Send(sent)]), cut(full.read("r"), length))
         assert sent == [] and "Expecting value" in state.steps[1].data["result"]
+
+
+async def test_a_log_from_before_limits_and_parse_errors_were_saved_can_be_resumed():
+    store, sent = InMemoryEventStore(), []
+    store.append(SessionCreated(session_id="r", sequence_number=0, task="t", system_prompt="s"))
+    store.append(ModelCallRequested(session_id="r", sequence_number=1, iteration=1, message_count=2))
+    lost_error = {"id": "c1", "name": "send", "arguments": None}
+    store.append(ModelCallCompleted(session_id="r", sequence_number=2, iteration=1, tool_calls=[lost_error]))
+    state = await resume("r", ScriptedModel([answer("ok")]), ToolRegistry([Send(sent)]), store)
+    assert state.answer == "ok" and sent == []
+    assert state.steps[1].data["is_error"] is True
 
 
 async def test_call_and_token_limits_carry_over():
