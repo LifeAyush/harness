@@ -56,6 +56,13 @@ class ToolRegistry:
     def specs(self) -> list[ToolSpec]:
         return [self._tools[n].spec() for n in self.names()]
 
+    def safe_to_repeat(self, call: ToolCall) -> bool:
+        """Whether ``call`` can run again without asking, if it may already have run."""
+        if call.arguments_error:
+            return True  # dispatch rejects it before any tool runs
+        tool = self._tools.get(call.name)
+        return tool is not None and tool.safe_to_repeat
+
     async def dispatch(self, call: ToolCall) -> ToolResult:
         tool = self._tools.get(call.name)
         if tool is None:

@@ -37,6 +37,7 @@ class _Rooted:
 class ListFiles(Tool, _Rooted):
     name = "filesystem.list"
     description = "List files under the project root that match a glob pattern, such as '**/*.py'. Returns one relative path per line."
+    safe_to_repeat = True  # read-only
 
     class Input(BaseModel):
         pattern: str = Field("**/*", description="Glob pattern relative to the root")
@@ -67,6 +68,7 @@ class ListFiles(Tool, _Rooted):
 class ReadFile(Tool, _Rooted):
     name = "filesystem.read"
     description = "Read a UTF-8 text file under the project root. The first line of the result is '# <path>'."
+    safe_to_repeat = True  # read-only
 
     class Input(BaseModel):
         path: str = Field(description="File path relative to the root")
