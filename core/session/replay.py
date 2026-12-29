@@ -14,6 +14,7 @@ from typing import Any
 from core.session.events import (
     Event,
     ModelCallCompleted,
+    ModelCallRequested,
     SessionCompleted,
     ToolCallCompleted,
     ToolCallFailed,
@@ -59,8 +60,11 @@ def rebuild(run_id: str, events: list[Event]) -> ReplayedRun:
     for ev in events:
         if ev.type == "session_created":
             task = ev.task
+        elif isinstance(ev, ModelCallRequested):
+            # The live loop counts a call when it is made, so one that failed or
+            # was cut off by the run timeout counts too.
+            iterations = ev.iteration
         elif isinstance(ev, ModelCallCompleted):
-            iterations = max(iterations, ev.iteration)
             prompt += ev.prompt_tokens
             completion += ev.completion_tokens
             add(
