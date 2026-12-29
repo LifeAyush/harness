@@ -1,6 +1,6 @@
 # Phase 2 — Event-Sourced Sessions
 
-- **Status:** In progress (event log, SQLite store and replay done; resume not yet)
+- **Status:** Completion criteria met with SQLite and the scripted models. Not tried with a live model
 - **Goal:** Move from an ephemeral agent to a persistent runtime.
 - **Prev:** [phase1.md](phase1.md) · **Next:** [phase3.md](phase3.md)
 
@@ -107,7 +107,14 @@ Minimum event taxonomy: `user_message`, `model_response`, `tool_call`, `tool_res
 - `core/session/replay.py`: `replay(store, run_id)` folds a run's events into a `ReplayedRun` (answer, stop reason, error, iterations, token usage, step trace) without calling a model or a tool. It raises `UnknownRunError` for a run with no events and `IncompleteRunError` for one with no `session_completed`. The step trace has `index`, `kind` and `data` but no `started_at`/`duration_ms`, because the log keeps only an event timestamp, not per-step timing. Tests assert the replayed result equals the live one.
 - What the log keeps so a run can be rebuilt faithfully: replay counts a model call when it is requested, so one that failed or timed out counts as it does live; arguments that were not a JSON object stay `null`, with the parse error in `arguments_error`; `session_created` carries the run's limits (absent in older logs, which still load).
 - `GET /v1/runs/{run_id}/events` returns the run's ordered events (404 if there are none). Only the SQLite store keeps events across a process restart.
-- Not yet: resume. Nothing rebuilds the model context from events and continues a run, so there is no crash recovery or protection against repeating tool effects. A run that stopped before `session_completed` can be read through the endpoint but not replayed. The completion criteria below stay unchecked except where noted.
+- `core/session/history.py`: `read_history` folds the events into the model's context, the call and token counts, the step trace and the tool calls still waiting for a result. Replay and resume both use it. Tool calls are matched to outcomes by position in the latest model turn, because call ids can repeat.
+- `core/agent/resume.py`: `resume(session_id, model, registry, store)` appends `session_resumed`, finishes the tool calls left over from the last model turn, and enters the normal loop. The sequence number makes that append a claim: of two processes resuming one run, only one can write it, and a process that was only slow fails at its next write.
+- A tool call that was started and has no outcome may already have run, and the log can't tell. Tools declare `safe_to_repeat` (default no; the two filesystem tools say yes). A safe one runs again. For any other, `resume` writes nothing and raises, naming the tool and its arguments, and the user checks its side effects and chooses to re-run or skip. The choice names one call by its sequence number, so it can't be applied to a later one. A skip is logged as a failed call that tells the model the outcome is unknown.
+- Model calls and tokens used before the interruption count against the run's own limits; the timeout starts again. A model call that was interrupted counts as a call, but its tokens are unknown and aren't counted.
+- CLI: `python -m apps.cli resume RUN_ID --event-db PATH`, and the run id is printed before a run starts. It asks on a terminal; without one it exits with code 3 and prints the `--rerun-tool N` and `--skip-tool N` commands.
+- Tests cut a finished run's log after every event and resume each one, and kill a real process with SIGKILL inside a tool before resuming it from SQLite.
+- Deviations from the plan above: the code is in `events.py`, `store.py`, `history.py` and `replay.py`, not `models.py` and `repository.py`; there is one `events` table, with no `sessions`, `tool_calls` or `agents`; a failed run ends in `session_completed` with a stop reason, not `session_failed`.
+- Not yet: PostgreSQL; resume over the API; restarting a run that already has a stop reason. The model, tools and root directory aren't in the log, so the caller must pass the ones the run started with. Nothing stops an outside effect from happening twice if the user re-runs a tool that did finish, or if the model asks again for one that was skipped; idempotency keys are Phase 3. A run cancelled from outside looks the same in the log as a crash, and can be resumed.
 
 ## 4. Core Flow
 
@@ -183,10 +190,10 @@ We can:
 
 - [x] create a session
 - [x] execute the agent with every important step persisted
-- [ ] crash mid-run (process kill)
+- [x] crash mid-run (process kill)
 - [x] restart and load events (SQLite store; `replay` and the events endpoint read them back)
-- [ ] resume execution without duplicating tool effects
-- [ ] reconstruct context for the model from events alone
+- [x] resume execution without duplicating tool effects (a tool that may already have run is repeated only if it is marked safe or the user says so)
+- [x] reconstruct context for the model from events alone
 
 ## 7. Exit Criteria / Unlocks
 
