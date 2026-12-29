@@ -80,6 +80,11 @@ def test_timestamp_defaults_to_utc():
     assert ALL_EVENTS[0].created_at.tzinfo is timezone.utc
 
 
+def test_session_created_without_limits_still_loads():
+    old = {"type": "session_created", "session_id": "r1", "sequence_number": 0, "task": "t", "system_prompt": "s"}
+    assert EventAdapter.validate_python(old).limits is None
+
+
 def test_unknown_type_and_extra_fields_rejected():
     with pytest.raises(ValidationError):
         EventAdapter.validate_python({"type": "nope", "session_id": "r1", "sequence_number": 0})
