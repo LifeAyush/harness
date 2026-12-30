@@ -14,6 +14,7 @@ from core.session import (
     SequenceRewriteError,
     SessionCompleted,
     SessionCreated,
+    SessionResumed,
     ToolCallCompleted,
     ToolCallFailed,
     ToolCallRequested,
@@ -34,7 +35,8 @@ ALL_EVENTS = [
     ToolCallRequested(session_id="r1", sequence_number=3, call_id="c1", name="grep", arguments={"pattern": "FastAPI"}),
     ToolCallCompleted(session_id="r1", sequence_number=4, call_id="c1", name="grep", result="app/main.py"),
     ToolCallFailed(session_id="r1", sequence_number=5, call_id="c2", name="read", error="no such file"),
-    SessionCompleted(session_id="r1", sequence_number=6, stop_reason="final_answer", answer="app/main.py"),
+    SessionResumed(session_id="r1", sequence_number=6, choice="skip"),
+    SessionCompleted(session_id="r1", sequence_number=7, stop_reason="final_answer", answer="app/main.py"),
 ]
 
 
@@ -65,6 +67,7 @@ def test_every_event_type_is_covered():
         "tool_call_requested",
         "tool_call_completed",
         "tool_call_failed",
+        "session_resumed",
         "session_completed",
     }
 
@@ -109,7 +112,7 @@ def test_append_and_read_keep_order(new_store):
     for event in ALL_EVENTS:
         store.append(event)
     assert store.read("r1") == ALL_EVENTS
-    assert [e.sequence_number for e in store.read("r1")] == list(range(7))
+    assert [e.sequence_number for e in store.read("r1")] == list(range(8))
 
 
 def test_read_unknown_session_is_empty(new_store):
@@ -171,6 +174,6 @@ def test_sqlite_events_survive_reopening(tmp_path):
     first.close()
     second = SQLiteEventStore(path)
     assert second.read("r1") == ALL_EVENTS
-    second.append(make("r1", 7))  # appending continues where the log left off
-    assert len(second.read("r1")) == 8
+    second.append(make("r1", 8))  # appending continues where the log left off
+    assert len(second.read("r1")) == 9
     second.close()

@@ -27,6 +27,10 @@ class Tool(ABC):
     description: ClassVar[str]
     Input: ClassVar[type[BaseModel]]
     timeout: ClassVar[float] = 10.0  # seconds; the registry enforces it
+    # True only if running the tool twice is the same as running it once. When a
+    # run is resumed, a call that may already have run is repeated without
+    # asking only for these tools (docs/phase2.md §4).
+    safe_to_repeat: ClassVar[bool] = False
 
     def spec(self) -> ToolSpec:
         schema = self.Input.model_json_schema()

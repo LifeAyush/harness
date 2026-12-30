@@ -8,6 +8,8 @@ Rules (docs/phase1.md §3):
      results, and go back to 2.
   5. Always terminate: max_iterations, a wall-clock timeout and a token budget.
 
+``resume`` in core/agent/resume.py enters the same loop with a rebuilt state.
+
 The loop knows nothing about specific tools or providers. Adding a tool means
 registering it; adding a provider means implementing ModelProvider.
 """
@@ -18,9 +20,10 @@ import asyncio
 import time
 import uuid
 from dataclasses import asdict, dataclass
+from typing import Sequence
 
 from core.agent.agent import DEFAULT_SYSTEM_PROMPT, AgentState, StopReason
-from core.model.interface import Message, ModelError, ModelProvider
+from core.model.interface import Message, ModelError, ModelProvider, ToolCall
 from core.session.events import (
     ModelCallCompleted,
     ModelCallRequested,
@@ -32,16 +35,17 @@ from core.session.events import (
     ToolCallRequested,
 )
 from core.session.store import EventStore, InMemoryEventStore
+from core.tools.interface import ToolResult
 from core.tools.registry import ToolRegistry
 
 
-class _Log:
+class RunLog:
     """Appends one run's events to the store with consecutive sequence numbers."""
 
-    def __init__(self, store: EventStore, session_id: str) -> None:
+    def __init__(self, store: EventStore, session_id: str, next_sequence: int = 0) -> None:
         self.store = store
         self.session_id = session_id
-        self.seq = 0
+        self.seq = next_sequence
 
     def emit(self, cls, **fields) -> None:
         self.store.append(cls(session_id=self.session_id, sequence_number=self.seq, **fields))
@@ -68,10 +72,23 @@ async def run(
     under ``session_id`` (a new uuid by default); ``state.session_id`` says which."""
     state = AgentState.start(task, system_prompt)
     state.session_id = session_id or uuid.uuid4().hex
-    log = _Log(store if store is not None else InMemoryEventStore(), state.session_id)
+    log = RunLog(store if store is not None else InMemoryEventStore(), state.session_id)
     log.emit(SessionCreated, task=task, system_prompt=system_prompt, limits=RunLimits(**asdict(limits)))
+    return await finish(state, model, registry, limits, log)
+
+
+async def finish(
+    state: AgentState,
+    model: ModelProvider,
+    registry: ToolRegistry,
+    limits: Limits,
+    log: RunLog,
+    waiting: Sequence[ToolCall] = (),
+) -> AgentState:
+    """Drive ``state`` to a stop reason and close its log. ``waiting`` holds tool
+    calls the model already asked for that have no result yet (resume only)."""
     try:
-        await asyncio.wait_for(_loop(state, model, registry, limits, log), timeout=limits.timeout_s)
+        await asyncio.wait_for(_loop(state, model, registry, limits, log, waiting), timeout=limits.timeout_s)
     except asyncio.TimeoutError:
         state.stop(StopReason.TIMEOUT, f"run exceeded {limits.timeout_s:g}s")
     log.emit(
@@ -83,9 +100,22 @@ async def run(
     return state
 
 
-async def _loop(state: AgentState, model: ModelProvider, registry: ToolRegistry, limits: Limits, log: _Log) -> None:
+async def _loop(
+    state: AgentState,
+    model: ModelProvider,
+    registry: ToolRegistry,
+    limits: Limits,
+    log: RunLog,
+    waiting: Sequence[ToolCall],
+) -> None:
     specs = registry.specs()
+    await _run_tools(waiting, state, registry, log)
     while True:
+        last = state.messages[-1]
+        if last.role == "assistant" and not last.tool_calls:
+            state.answer = last.content or ""
+            state.stop(StopReason.FINAL_ANSWER)
+            return
         if state.iteration >= limits.max_iterations:
             state.stop(StopReason.MAX_ITERATIONS, f"no final answer after {limits.max_iterations} model calls")
             return
@@ -128,23 +158,27 @@ async def _loop(state: AgentState, model: ModelProvider, registry: ToolRegistry,
             completion_tokens=response.usage.completion_tokens,
         )
 
-        if not reply.tool_calls:
-            state.answer = reply.content or ""
-            state.stop(StopReason.FINAL_ANSWER)
-            return
+        await _run_tools(reply.tool_calls, state, registry, log)
 
-        # Sequential for now; Phase 3 moves tool execution onto workers.
-        for call in reply.tool_calls:
-            started = time.time()
-            log.emit(ToolCallRequested, call_id=call.id, name=call.name, arguments=call.arguments)
-            result = await registry.dispatch(call)
-            if result.is_error:
-                log.emit(ToolCallFailed, call_id=call.id, name=call.name, error=result.content)
-            else:
-                log.emit(ToolCallCompleted, call_id=call.id, name=call.name, result=result.content)
-            state.messages.append(Message("tool", result.content, tool_call_id=call.id, name=call.name))
-            state.record(
-                "tool",
-                started,
-                {"call_id": call.id, "name": call.name, "arguments": call.arguments, "is_error": result.is_error, "result": result.content},
-            )
+
+async def _run_tools(calls: Sequence[ToolCall], state: AgentState, registry: ToolRegistry, log: RunLog) -> None:
+    # Sequential for now; Phase 3 moves tool execution onto workers.
+    for call in calls:
+        started = time.time()
+        # Logged before the tool runs, so a crash in between shows it may have run.
+        log.emit(ToolCallRequested, call_id=call.id, name=call.name, arguments=call.arguments)
+        record_result(call, await registry.dispatch(call), started, state, log)
+
+
+def record_result(call: ToolCall, result: ToolResult, started: float, state: AgentState, log: RunLog) -> None:
+    """Give one tool result to the log, the model's context and the step trace."""
+    if result.is_error:
+        log.emit(ToolCallFailed, call_id=call.id, name=call.name, error=result.content)
+    else:
+        log.emit(ToolCallCompleted, call_id=call.id, name=call.name, result=result.content)
+    state.messages.append(Message("tool", result.content, tool_call_id=call.id, name=call.name))
+    state.record(
+        "tool",
+        started,
+        {"call_id": call.id, "name": call.name, "arguments": call.arguments, "is_error": result.is_error, "result": result.content},
+    )

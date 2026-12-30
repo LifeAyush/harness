@@ -1,7 +1,7 @@
 """State for one run: the context sent to the model, plus a trace of every step.
 
-The trace is shaped like an event log on purpose. Phase 2 persists each Step
-as a session event, so a run can be replayed and resumed.
+The trace is shaped like the event log the loop writes alongside it
+(core/session/events.py), which is what replay and resume read.
 """
 
 from __future__ import annotations
@@ -32,8 +32,8 @@ class StopReason(str, Enum):
 class Step:
     index: int
     kind: str  # "model" or "tool"
-    started_at: float
-    duration_ms: float
+    started_at: float | None  # None for steps rebuilt from the log, which has no step timings
+    duration_ms: float | None
     data: dict[str, Any]
 
     def to_dict(self) -> dict[str, Any]:

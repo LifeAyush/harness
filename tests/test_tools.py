@@ -69,6 +69,12 @@ def test_specs_come_from_the_input_model(fs_registry):
     assert set(read.parameters["properties"]) == {"path", "max_bytes"}
 
 
+def test_only_tools_that_say_so_are_safe_to_repeat(fs_registry):
+    assert all(fs_registry.safe_to_repeat(ToolCall("c", name, {})) for name in fs_registry.names())
+    assert not ToolRegistry([Echo()]).safe_to_repeat(ToolCall("c", "echo", {"text": "x"}))
+    assert not fs_registry.safe_to_repeat(ToolCall("c", "missing", {}))
+
+
 def test_duplicate_names_are_rejected():
     with pytest.raises(ValueError, match="already registered"):
         ToolRegistry([Echo(), Echo()])

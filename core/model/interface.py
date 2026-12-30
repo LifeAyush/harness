@@ -31,6 +31,13 @@ class ToolCall:
             out["arguments_error"] = self.arguments_error
         return out
 
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> "ToolCall":
+        arguments, error = data["arguments"], data.get("arguments_error")
+        if arguments is None and error is None:
+            error = "the arguments could not be parsed"  # logs written before the error was kept
+        return cls(id=data["id"], name=data["name"], arguments=arguments, arguments_error=error)
+
 
 @dataclass(frozen=True)
 class Message:
