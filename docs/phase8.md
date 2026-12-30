@@ -89,6 +89,8 @@ Docker Compose
 Kubernetes
 ```
 
+The Phase 1 HTTP API was removed after Phase 2, so this phase adds one back when the services are split.
+
 Deployment path: `apps/api` + `apps/worker` split first, then independent Context / Model Gateway / Session services.
 
 ## 3. Distributed-System Problems

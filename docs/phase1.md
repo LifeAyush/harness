@@ -26,7 +26,7 @@ No persistence, no workers, no sandbox yet. Just the loop done correctly.
 
 ## 2. Components
 
-- **API:** accepts a user request and returns the final response.
+- **API:** accepts a user request and returns the final response. Built in this phase and removed after Phase 2; the CLI does this now.
 - **Agent:** owns task state for the lifetime of one request.
 - **Agent loop:** orchestrates Model → Tool Call? → Tool → Model → Answer.
 - **ModelProvider:** stable interface behind OpenAI / DeepSeek-compatible calls.
@@ -101,7 +101,7 @@ Loop rules:
 
 User:
 
-> Find all Python files in this project and tell me which contain FastAPI endpoints.
+> Find the Python files outside tests/ that define tools the model can call, and list each tool's name.
 
 Expected trace:
 
