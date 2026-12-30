@@ -18,4 +18,6 @@ jobs:
       - run: pip install -e '.[dev]'
       - run: pytest -q
       - name: CLI demo on this repo
-        run: python -m apps.cli "Find all Python files and tell me which contain FastAPI endpoints" --root .
+        run: |
+          python -m apps.cli "Find the Python files outside tests/ that define tools the model can call, and list each tool's name." --root . | tee demo.txt
+          grep -qxF -- "- core/tools/filesystem.py: filesystem.list, filesystem.read" demo.txt

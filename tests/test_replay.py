@@ -7,14 +7,13 @@ from core.model.interface import ModelError, ModelProvider, ToolCall
 from core.model.scripted import DemoModel, ScriptedModel, answer, call, calls
 from core.session import (
     IncompleteRunError,
-    InMemoryEventStore,
     SessionCreated,
     SQLiteEventStore,
     UnknownRunError,
     replay,
 )
 from core.tools.registry import ToolRegistry
-from tests.conftest import Boom, Echo
+from tests.conftest import DEMO_TASK, Boom, Echo
 
 
 def live_result(state) -> dict:
@@ -41,19 +40,19 @@ def replayed_result(r) -> dict:
 
 
 async def test_replay_equals_original_for_demo_run(fs_registry):
-    store = InMemoryEventStore()
-    state = await run("Find all Python files and tell me which contain FastAPI endpoints.", DemoModel(), fs_registry, store=store)
+    store = SQLiteEventStore()
+    state = await run(DEMO_TASK, DemoModel(), fs_registry, store=store)
     replayed = replay(store, state.session_id)
     assert replayed_result(replayed) == live_result(state)
     assert replayed.run_id == state.session_id
-    assert "app/main.py" in replayed.answer
+    assert "app/mail.py" in replayed.answer
 
 
 async def test_replay_equals_original_for_scripted_run_with_tools():
     registry = ToolRegistry()
     registry.register(Echo())
     model = ScriptedModel([calls(call("echo", text="hi"), call("echo", text="there")), answer("done")])
-    store = InMemoryEventStore()
+    store = SQLiteEventStore()
     state = await run("say it", model, registry, store=store)
     replayed = replay(store, state.session_id)
     assert replayed_result(replayed) == live_result(state)
@@ -64,7 +63,7 @@ async def test_replay_keeps_failed_tool_calls():
     registry = ToolRegistry()
     registry.register(Boom())
     model = ScriptedModel([calls(call("boom")), answer("it failed")])
-    store = InMemoryEventStore()
+    store = SQLiteEventStore()
     state = await run("go", model, registry, store=store)
     replayed = replay(store, state.session_id)
     assert replayed_result(replayed) == live_result(state)
@@ -75,7 +74,7 @@ async def test_replay_of_a_run_that_hit_its_limit():
     registry = ToolRegistry()
     registry.register(Echo())
     model = ScriptedModel([calls(call("echo", text="a")), calls(call("echo", text="b"))])
-    store = InMemoryEventStore()
+    store = SQLiteEventStore()
     state = await run("loop", model, registry, Limits(max_iterations=2), store=store)
     replayed = replay(store, state.session_id)
     assert replayed.stop_reason == "max_iterations" and replayed.answer is None
@@ -98,7 +97,7 @@ class Hanging(ModelProvider):
 
 @pytest.mark.parametrize("model, stop", [(Failing(), "model_error"), (Hanging(), "timeout")])
 async def test_replay_counts_a_model_call_that_never_completed(model, stop):
-    store = InMemoryEventStore()
+    store = SQLiteEventStore()
     state = await run("go", model, ToolRegistry(), Limits(timeout_s=0.05), store=store)
     replayed = replay(store, state.session_id)
     assert (replayed.stop_reason, replayed.iterations) == (stop, 1)
@@ -119,7 +118,7 @@ async def test_replay_keeps_broken_tool_arguments(tmp_path):
 async def test_replay_from_a_reopened_sqlite_file(tmp_path, fs_registry):
     db = tmp_path / "events.db"
     store = SQLiteEventStore(db)
-    state = await run("Find all Python files and tell me which contain FastAPI endpoints.", DemoModel(), fs_registry, store=store)
+    state = await run(DEMO_TASK, DemoModel(), fs_registry, store=store)
     store.close()
     reopened = SQLiteEventStore(db)
     try:
@@ -130,11 +129,11 @@ async def test_replay_from_a_reopened_sqlite_file(tmp_path, fs_registry):
 
 def test_replay_unknown_run_raises():
     with pytest.raises(UnknownRunError):
-        replay(InMemoryEventStore(), "nope")
+        replay(SQLiteEventStore(), "nope")
 
 
 def test_replay_run_without_completion_raises():
-    store = InMemoryEventStore()
+    store = SQLiteEventStore()
     store.append(SessionCreated(session_id="r", sequence_number=0, task="t", system_prompt="s"))
     with pytest.raises(IncompleteRunError):
         replay(store, "r")

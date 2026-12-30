@@ -34,7 +34,7 @@ from core.session.events import (
     ToolCallFailed,
     ToolCallRequested,
 )
-from core.session.store import EventStore, InMemoryEventStore
+from core.session.store import EventStore
 from core.tools.interface import ToolResult
 from core.tools.registry import ToolRegistry
 
@@ -65,14 +65,15 @@ async def run(
     registry: ToolRegistry,
     limits: Limits = Limits(),
     system_prompt: str = DEFAULT_SYSTEM_PROMPT,
-    store: EventStore | None = None,
+    *,
+    store: EventStore,
     session_id: str | None = None,
 ) -> AgentState:
-    """Run one task. Every step is appended to ``store`` (a fresh in-memory one by default)
-    under ``session_id`` (a new uuid by default); ``state.session_id`` says which."""
+    """Run one task. Every step is appended to ``store`` under ``session_id``
+    (a new uuid by default); ``state.session_id`` says which."""
     state = AgentState.start(task, system_prompt)
     state.session_id = session_id or uuid.uuid4().hex
-    log = RunLog(store if store is not None else InMemoryEventStore(), state.session_id)
+    log = RunLog(store, state.session_id)
     log.emit(SessionCreated, task=task, system_prompt=system_prompt, limits=RunLimits(**asdict(limits)))
     return await finish(state, model, registry, limits, log)
 

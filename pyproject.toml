@@ -5,8 +5,6 @@ description = "Agent runtime built from first principles: model-agnostic agent l
 requires-python = ">=3.11"
 license = { text = "MIT" }
 dependencies = [
-  "fastapi==0.115.12",
-  "uvicorn==0.34.0",
   "pydantic==2.11.1",
   "httpx==0.28.1",
 ]

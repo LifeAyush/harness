@@ -14,7 +14,7 @@ async def dispatch(registry, name, **arguments):
 
 async def test_list_matches_pattern_and_skips_tooling_dirs(fs_registry):
     result = await dispatch(fs_registry, "filesystem.list", pattern="**/*.py")
-    assert result.content.splitlines() == ["app/main.py", "app/users.py", "app/util.py"]
+    assert result.content.splitlines() == ["app/base.py", "app/mail.py", "app/search.py", "app/util.py", "tests/fakes.py"]
 
 
 async def test_list_caps_results(fs_registry):

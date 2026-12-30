@@ -1,6 +1,6 @@
 # DeepSeek-Style Agent Harness — Overview
 
-- **Status:** Phase 1 done, Phase 2 next
+- **Status:** Phases 1 and 2 done with scripted models; a live model run is next, then Phase 3
 - **Purpose:** Define the phased implementation of the agent harness.
 - **Primary Goal:** Build a DeepSeek-style agent runtime from first principles, with a focus on backend and distributed-system design.
 
@@ -180,7 +180,7 @@ These are implementation choices, not architectural dependencies. For example, t
 | Area | Technology |
 |------|------------|
 | Language | Python |
-| API | FastAPI |
+| API | FastAPI, when Phase 8 splits the services; CLI only until then |
 | Database | PostgreSQL |
 | ORM | SQLAlchemy |
 | Async | asyncio |

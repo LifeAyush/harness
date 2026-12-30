@@ -6,7 +6,6 @@ from pydantic import ValidationError
 
 from core.session import (
     EventAdapter,
-    InMemoryEventStore,
     SQLiteEventStore,
     ModelCallCompleted,
     ModelCallRequested,
@@ -40,19 +39,18 @@ ALL_EVENTS = [
 ]
 
 
-@pytest.fixture(params=["memory", "sqlite"])
-def new_store(request, tmp_path):
-    """Factory for a fresh store of each kind; the contract tests below run against both."""
+@pytest.fixture()
+def new_store(tmp_path):
+    """Factory for fresh stores, each in its own file."""
     opened = []
 
     def factory():
-        store = InMemoryEventStore() if request.param == "memory" else SQLiteEventStore(tmp_path / f"{len(opened)}.db")
-        opened.append(store)
-        return store
+        opened.append(SQLiteEventStore(tmp_path / f"{len(opened)}.db"))
+        return opened[-1]
 
     yield factory
     for store in opened:
-        getattr(store, "close", lambda: None)()
+        store.close()
 
 
 def make(session_id: str, seq: int) -> ModelCallRequested:

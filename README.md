@@ -19,10 +19,10 @@ Agent capability ≈ model + harness + environment + state
   - `OpenAICompatibleProvider` works with DeepSeek (default), OpenAI, or any `/chat/completions` server with tool calling. It retries 429 and 5xx responses, and maps dotted tool names to wire-safe ones and back.
   - `ScriptedModel` replays fixed turns, for tests.
   - `DemoModel` follows a hard-coded plan for the example task, so everything runs without an API key. It pattern-matches source; it doesn't reason.
-- **Event log** ([core/session/](core/session/), [docs/phase2.md](docs/phase2.md)). Each run appends typed events (`session_created`, `model_call_*`, `tool_call_*`, `session_resumed`, `session_completed` with the stop reason) to an `EventStore`. The default is in-memory; `HARNESS_EVENT_STORE=sqlite` (or `--event-store sqlite` on the CLI) persists them to a SQLite file.
+- **Event log** ([core/session/](core/session/), [docs/phase2.md](docs/phase2.md)). Each run appends typed events (`session_created`, `model_call_*`, `tool_call_*`, `session_resumed`, `session_completed` with the stop reason) to an `EventStore`. Every run is saved to a SQLite file, `harness-events.db` in the current folder unless `--event-db` says otherwise.
 - **Replay** ([core/session/replay.py](core/session/replay.py)). `replay(store, run_id)` rebuilds a run's result (answer, stop reason, error, iteration count, token usage and step trace) from its stored events alone, without calling a model or a tool. Tests check that the replayed result equals the live one for demo and scripted runs, including failed tool calls, broken tool arguments, a failed model call, a run that hit its limit, and a SQLite file reopened after the run. The replayed trace has no per-step timings, since the log doesn't store them.
 - **Resume** ([core/agent/resume.py](core/agent/resume.py)). A run that was killed can be carried on from its SQLite log: the model's context is rebuilt from the events and the loop continues under the run's original call and token limits. If the process died while a tool was running, the log can't tell whether the tool took effect. Tools marked safe to repeat, such as the two filesystem tools, run again; for any other, resume stops and asks you to check its side effects, then re-run or skip it. Tests resume from every point in a run and after a real SIGKILL.
-- **API and CLI.** `POST /v1/runs` and `python -m apps.cli` both return the answer, the stop reason, token usage and the full step trace (the API also returns a `run_id`). `GET /v1/runs/{run_id}/events` returns that run's events in order, or 404 for an unknown run. With the default in-memory store, runs are only readable until the process exits.
+- **CLI** ([apps/cli.py](apps/cli.py)). `python -m apps.cli` runs a task and prints the step trace, the stop reason, token usage and the answer. `resume` carries on an interrupted run, and `clean` deletes old ones.
 
 Not verified yet: a live run against a real model. The provider is tested against a mocked HTTP transport only, and resume only with scripted models.
 
@@ -37,20 +37,18 @@ pytest
 Example task from [docs/phase1.md](docs/phase1.md), with the keyless demo model:
 
 ```console
-$ python -m apps.cli "Find all Python files and tell me which contain FastAPI endpoints" --root ../some-fastapi-project
-run 5b0c…
+$ python -m apps.cli "Find the Python files outside tests/ that define tools the model can call, and list each tool's name." --root .
+run 5b0c… · events in harness-events.db
 
 [ 0] model  #1 → filesystem.list({"pattern": "**/*.py"})
-[ 1] tool   filesystem.list: app/__init__.py ⏎ app/auth.py ⏎ app/main.py ⏎ app/routes/api.py ⏎ …
-[ 2] model  #2 → filesystem.read ×17
-[ 3] tool   filesystem.read: # app/__init__.py ⏎
+[ 1] tool   filesystem.list: apps/__init__.py ⏎ apps/cli.py ⏎ apps/factory.py ⏎ core/__init__.py ⏎ …
+[ 2] model  #2 → filesystem.read ×21
+[ 3] tool   filesystem.read: # apps/__init__.py ⏎
 …
-stop: final_answer · 3 model calls · ~11523 tokens
+stop: final_answer · 3 model calls · ~16941 tokens
 
-These files define FastAPI endpoints:
-- app/main.py
-- app/routes/api.py
-- app/routes/terminal.py
+These files define tools the model can call:
+- core/tools/filesystem.py: filesystem.list, filesystem.read
 ```
 
 With a real model:
@@ -65,27 +63,28 @@ python -m apps.cli "…" --model openai --root .
 Resume an interrupted run (the run id is printed when it starts):
 
 ```bash
-python -m apps.cli "…" --root . --event-store sqlite --event-db runs.db
-python -m apps.cli resume RUN_ID --root . --event-db runs.db   # same --root and --model as the run
+python -m apps.cli resume RUN_ID --root .   # same --root, --model and --event-db as the run
 ```
 
-API:
+Delete old runs. It lists them and asks first, and keeps unfinished runs unless you add `--include-unfinished`:
 
 ```bash
-HARNESS_MODEL=demo HARNESS_ROOT=. uvicorn apps.api.main:app
-curl -s localhost:8000/v1/runs -H 'content-type: application/json' -d '{"task": "Which files define FastAPI routes?"}'
+python -m apps.cli clean                  # finished runs older than 30 days
+python -m apps.cli clean --older-than 7
 ```
+
+Saved runs include the contents of every file the tools read, so treat `harness-events.db` as you would those files.
 
 ## Layout
 
 ```text
 core/agent/    run loop, resume, per-run state and step trace
 core/model/    ModelProvider interface, OpenAI-compatible, scripted and demo models
-core/session/  event types, stores, history and replay
+core/session/  event types, SQLite store, history and replay
 core/tools/    Tool interface, registry, filesystem tools
-apps/          FastAPI app and CLI
+apps/          CLI
 docs/          architecture overview and the eight phases
-tests/         loop, tools, provider, events, replay, resume and API tests
+tests/         loop, tools, provider, events, replay, resume and cleanup tests
 ```
 
 ## License
