@@ -1,4 +1,4 @@
-"""Wiring shared by the API and the CLI."""
+"""Builds the model, tools and event store the CLI runs with."""
 
 from __future__ import annotations
 
