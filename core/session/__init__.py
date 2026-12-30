@@ -20,6 +20,7 @@ from core.session.store import (
     SequenceError,
     SequenceGapError,
     SequenceRewriteError,
+    SessionInfo,
     SQLiteEventStore,
 )
 
@@ -44,6 +45,7 @@ __all__ = [
     "SQLiteEventStore",
     "SessionCompleted",
     "SessionCreated",
+    "SessionInfo",
     "SessionResumed",
     "ToolCallCompleted",
     "ToolCallFailed",

@@ -12,9 +12,11 @@ from __future__ import annotations
 import sqlite3
 import threading
 from abc import ABC, abstractmethod
+from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 
-from core.session.events import Event, EventAdapter
+from core.session.events import Event, EventAdapter, SessionCompleted, SessionCreated
 
 
 class SequenceError(ValueError):
@@ -29,6 +31,15 @@ class SequenceRewriteError(SequenceError):
     """The event reuses a sequence number that is already stored."""
 
 
+@dataclass(frozen=True)
+class SessionInfo:
+    session_id: str
+    task: str
+    events: int
+    last_event_at: datetime
+    stop_reason: str | None  # None: not finished, so it can still be resumed
+
+
 class EventStore(ABC):
     @abstractmethod
     def append(self, event: Event) -> None:
@@ -38,12 +49,22 @@ class EventStore(ABC):
     def read(self, session_id: str) -> list[Event]:
         """All events for the session in sequence order; empty if it has none."""
 
+    @abstractmethod
+    def sessions(self) -> list[SessionInfo]:
+        """Every session in the store, the one with the oldest last event first."""
+
+    @abstractmethod
+    def delete(self, session: SessionInfo) -> bool:
+        """Delete the whole session. False, and nothing deleted, if its log has
+        changed since ``session`` was read. Single events can't be deleted."""
+
 
 class SQLiteEventStore(EventStore):
     """Durable store on the standard-library ``sqlite3``.
 
     One table keyed by ``(session_id, sequence_number)``; the event is stored as
-    JSON. Rows are only ever inserted. The PRIMARY KEY means a second writer
+    JSON. Rows are never updated, and only ``delete`` removes them, a whole
+    session at a time. The PRIMARY KEY means a second writer
     racing for the same sequence number fails instead of overwriting. The default
     path keeps the database in memory, for tests.
     """
@@ -91,6 +112,43 @@ class SQLiteEventStore(EventStore):
                 "SELECT payload FROM events WHERE session_id = ? ORDER BY sequence_number", (session_id,)
             ).fetchall()
         return [EventAdapter.validate_json(r[0]) for r in rows]
+
+    def sessions(self) -> list[SessionInfo]:
+        with self._lock:
+            rows = self._db.execute(
+                "SELECT first.payload, last.payload FROM"
+                " (SELECT session_id, MIN(sequence_number) AS lo, MAX(sequence_number) AS hi FROM events GROUP BY session_id) s"
+                " JOIN events first ON first.session_id = s.session_id AND first.sequence_number = s.lo"
+                " JOIN events last ON last.session_id = s.session_id AND last.sequence_number = s.hi"
+            ).fetchall()
+        found = []
+        for row in rows:
+            first, last = (EventAdapter.validate_json(payload) for payload in row)
+            found.append(
+                SessionInfo(
+                    session_id=last.session_id,
+                    task=first.task if isinstance(first, SessionCreated) else "",
+                    events=last.sequence_number + 1,
+                    last_event_at=last.created_at,
+                    stop_reason=last.stop_reason if isinstance(last, SessionCompleted) else None,
+                )
+            )
+        return sorted(found, key=lambda s: s.last_event_at)
+
+    def delete(self, session: SessionInfo) -> bool:
+        with self._lock:
+            # One statement, so it is atomic: no event can slip in between the check and the delete.
+            done = self._db.execute(
+                "DELETE FROM events WHERE session_id = ?1"
+                " AND (SELECT COUNT(*) FROM events WHERE session_id = ?1) = ?2",
+                (session.session_id, session.events),
+            )
+            return done.rowcount > 0
+
+    def compact(self) -> None:
+        """Give the space of deleted sessions back to the disk."""
+        with self._lock:
+            self._db.execute("VACUUM")
 
     def close(self) -> None:
         with self._lock:
