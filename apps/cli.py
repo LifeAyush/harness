@@ -2,7 +2,7 @@
 
   python -m apps.cli "Find the Python files that define tools, and list each tool's name" --root .
 
-With --event-store sqlite, an interrupted run can be carried on:
+Every run is saved to a SQLite file, so an interrupted one can be carried on:
 
   python -m apps.cli resume RUN_ID --root .
 """
@@ -13,11 +13,12 @@ import argparse
 import asyncio
 import json
 import shlex
+import sqlite3
 import sys
 import uuid
 from pathlib import Path
 
-from apps.factory import DEFAULT_EVENT_DB, MODELS, STORES, build_model, build_registry, build_store
+from apps.factory import DEFAULT_EVENT_DB, MODELS, build_model, build_registry, build_store
 from core.agent.agent import AgentState, StopReason
 from core.agent.loop import Limits, run
 from core.agent.resume import ResumeError, ToolChoice, UnfinishedToolError, resume
@@ -44,8 +45,7 @@ async def _run(argv: list[str]) -> int:
     p.add_argument("--model", choices=MODELS, default="demo")
     p.add_argument("--max-iterations", type=int, default=10)
     p.add_argument("--timeout", type=float, default=120.0)
-    p.add_argument("--event-store", choices=STORES, default="memory", help="where the run's events are kept")
-    p.add_argument("--event-db", default=None, help="SQLite file for --event-store sqlite (default: harness-events.db)")
+    p.add_argument("--event-db", default=DEFAULT_EVENT_DB, help="SQLite file to save the run's events in (default: %(default)s)")
     args = p.parse_args(argv)
 
     try:
@@ -53,11 +53,14 @@ async def _run(argv: list[str]) -> int:
     except ValueError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
-    store = build_store(args.event_store, args.event_db)
+    try:
+        store = build_store(args.event_db)
+    except sqlite3.Error as exc:
+        await model.aclose()
+        return _unusable(args.event_db, exc)
     run_id = uuid.uuid4().hex
     # Printed before the run starts, so it is known even if the process is killed.
-    saved = f" · events in {args.event_db or DEFAULT_EVENT_DB}" if args.event_store == "sqlite" else ""
-    print(f"run {run_id}{saved}\n", flush=True)
+    print(f"run {run_id} · events in {args.event_db}\n", flush=True)
     try:
         state = await run(
             args.task,
@@ -71,8 +74,7 @@ async def _run(argv: list[str]) -> int:
         return _taken_over(run_id)
     finally:
         await model.aclose()
-        if hasattr(store, "close"):
-            store.close()
+        store.close()
     return _report(state)
 
 
@@ -81,7 +83,7 @@ async def _resume(argv: list[str]) -> int:
     p.add_argument("run_id")
     p.add_argument("--root", default=".", help="the directory the run started with")
     p.add_argument("--model", choices=MODELS, default="demo", help="the model the run started with")
-    p.add_argument("--event-db", default=DEFAULT_EVENT_DB, help="SQLite file that holds the run's events")
+    p.add_argument("--event-db", default=DEFAULT_EVENT_DB, help="SQLite file that holds the run's events (default: %(default)s)")
     which = p.add_mutually_exclusive_group()
     which.add_argument("--rerun-tool", type=int, metavar="N", help="run unfinished tool call N again")
     which.add_argument("--skip-tool", type=int, metavar="N", help="don't run unfinished tool call N again")
@@ -100,7 +102,11 @@ async def _resume(argv: list[str]) -> int:
     except ValueError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
-    store = build_store("sqlite", args.event_db)
+    try:
+        store = build_store(args.event_db)
+    except sqlite3.Error as exc:
+        await model.aclose()
+        return _unusable(args.event_db, exc)
     registry = build_registry(args.root)
     try:
         try:
@@ -143,6 +149,11 @@ def _ask(unfinished: UnfinishedToolError) -> ToolChoice | None:
             return ToolChoice(reply, unfinished.sequence_number)
         if reply == "quit":
             return None
+
+
+def _unusable(path: str, exc: sqlite3.Error) -> int:
+    print(f"error: can't use event file {path}: {exc}", file=sys.stderr)
+    return 2
 
 
 def _taken_over(run_id: str) -> int:

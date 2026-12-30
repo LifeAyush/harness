@@ -3,8 +3,8 @@
 The invariant (docs/phase2.md §2) is that ``(session_id, sequence_number)`` is
 unique and gap-free: the next append for a session must carry exactly the next
 sequence number. That makes ordering explicit, lets a writer detect a
-concurrent writer, and keeps replay deterministic. The SQLite store enforces the
-same rule with a primary key; a PostgreSQL store (docs/phase2.md) would do likewise.
+concurrent writer, and keeps replay deterministic. The SQLite store backs the rule
+with a primary key; a PostgreSQL store (docs/phase2.md) would do likewise.
 """
 
 from __future__ import annotations
@@ -39,37 +39,13 @@ class EventStore(ABC):
         """All events for the session in sequence order; empty if it has none."""
 
 
-class InMemoryEventStore(EventStore):
-    def __init__(self) -> None:
-        self._logs: dict[str, list[Event]] = {}
-        self._lock = threading.Lock()
-
-    def append(self, event: Event) -> None:
-        with self._lock:
-            log = self._logs.setdefault(event.session_id, [])
-            expected = len(log)
-            if event.sequence_number < expected:
-                raise SequenceRewriteError(
-                    f"session {event.session_id!r}: sequence {event.sequence_number} already stored (next is {expected})"
-                )
-            if event.sequence_number > expected:
-                raise SequenceGapError(
-                    f"session {event.session_id!r}: sequence {event.sequence_number} skips ahead (next is {expected})"
-                )
-            log.append(event)
-
-    def read(self, session_id: str) -> list[Event]:
-        with self._lock:
-            return list(self._logs.get(session_id, ()))
-
-
 class SQLiteEventStore(EventStore):
     """Durable store on the standard-library ``sqlite3``.
 
     One table keyed by ``(session_id, sequence_number)``; the event is stored as
-    JSON. Rows are only ever inserted. The PRIMARY KEY is the same uniqueness
-    rule the in-memory store checks by hand, so a second writer racing for the
-    same sequence number fails instead of overwriting.
+    JSON. Rows are only ever inserted. The PRIMARY KEY means a second writer
+    racing for the same sequence number fails instead of overwriting. The default
+    path keeps the database in memory, for tests.
     """
 
     def __init__(self, path: str | Path = ":memory:") -> None:

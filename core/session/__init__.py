@@ -17,7 +17,6 @@ from core.session.history import InvalidLogError, RunHistory, UnknownRunError, r
 from core.session.replay import IncompleteRunError, ReplayedRun, rebuild, replay
 from core.session.store import (
     EventStore,
-    InMemoryEventStore,
     SequenceError,
     SequenceGapError,
     SequenceRewriteError,
@@ -37,7 +36,6 @@ __all__ = [
     "read_history",
     "rebuild",
     "replay",
-    "InMemoryEventStore",
     "ModelCallCompleted",
     "ModelCallRequested",
     "SequenceError",

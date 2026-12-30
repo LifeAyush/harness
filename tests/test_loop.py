@@ -5,7 +5,7 @@ import pytest
 from core.agent.agent import StopReason
 from core.agent.loop import Limits, run
 from core.model.interface import Message, ModelError, ModelProvider, ModelResponse, ToolCall, Usage
-from core.session import InMemoryEventStore, SQLiteEventStore
+from core.session import SQLiteEventStore
 from core.model.scripted import DemoModel, ScriptedModel, answer, call, calls
 from core.tools.registry import ToolRegistry
 from tests.conftest import DEMO_TASK, Boom, Echo, Slow
@@ -17,7 +17,7 @@ def tool_results(model: ScriptedModel, turn: int) -> list[Message]:
 
 async def test_answers_without_tools():
     model = ScriptedModel([answer("4")])
-    state = await run("what is 2 + 2?", model, ToolRegistry())
+    state = await run("what is 2 + 2?", model, ToolRegistry(), store=SQLiteEventStore())
     assert state.stop_reason is StopReason.FINAL_ANSWER
     assert state.answer == "4"
     assert state.iteration == 1
@@ -27,7 +27,7 @@ async def test_answers_without_tools():
 
 async def test_phase1_example_trace(fs_registry):
     """docs/phase1.md §4: list, read, answer, against real files."""
-    state = await run(DEMO_TASK, DemoModel(), fs_registry)
+    state = await run(DEMO_TASK, DemoModel(), fs_registry, store=SQLiteEventStore())
     assert state.stop_reason is StopReason.FINAL_ANSWER
     kinds = [(s.kind, s.data.get("name")) for s in state.steps]
     assert kinds[:2] == [("model", None), ("tool", "filesystem.list")]
@@ -38,7 +38,7 @@ async def test_phase1_example_trace(fs_registry):
 async def test_tool_results_reach_the_model_with_their_call_ids():
     c = call("echo", text="hi")
     model = ScriptedModel([calls(c), answer("done")])
-    state = await run("say hi", model, ToolRegistry([Echo()]))
+    state = await run("say hi", model, ToolRegistry([Echo()]), store=SQLiteEventStore())
     [result] = tool_results(model, 1)
     assert (result.content, result.tool_call_id, result.name) == ("hi", c.id, "echo")
     assert state.answer == "done"
@@ -48,7 +48,7 @@ async def test_adding_a_tool_needs_only_registration():
     registry = ToolRegistry()
     registry.register(Echo())
     model = ScriptedModel([calls(call("echo", text="plugged in")), answer("ok")])
-    state = await run("use the new tool", model, registry)
+    state = await run("use the new tool", model, registry, store=SQLiteEventStore())
     assert state.steps[1].data["result"] == "plugged in"
 
 
@@ -64,7 +64,7 @@ async def test_adding_a_tool_needs_only_registration():
 )
 async def test_tool_failures_go_back_to_the_model(bad_call, expected):
     model = ScriptedModel([calls(bad_call), answer("recovered")])
-    state = await run("try it", model, ToolRegistry([Echo(), Boom(), Slow()]))
+    state = await run("try it", model, ToolRegistry([Echo(), Boom(), Slow()]), store=SQLiteEventStore())
     [result] = tool_results(model, 1)
     assert expected in result.content
     assert state.steps[1].data["is_error"] is True
@@ -73,7 +73,7 @@ async def test_tool_failures_go_back_to_the_model(bad_call, expected):
 
 async def test_stops_at_max_iterations():
     model = ScriptedModel([calls(call("echo", text=str(i))) for i in range(10)])
-    state = await run("loop forever", model, ToolRegistry([Echo()]), Limits(max_iterations=3))
+    state = await run("loop forever", model, ToolRegistry([Echo()]), Limits(max_iterations=3), store=SQLiteEventStore())
     assert state.stop_reason is StopReason.MAX_ITERATIONS
     assert state.iteration == 3 and state.answer is None
 
@@ -85,14 +85,14 @@ async def test_stops_at_the_timeout():
         async def complete(self, messages, tools):
             await asyncio.sleep(5)
 
-    state = await run("hang", Stuck(), ToolRegistry(), Limits(timeout_s=0.05))
+    state = await run("hang", Stuck(), ToolRegistry(), Limits(timeout_s=0.05), store=SQLiteEventStore())
     assert state.stop_reason is StopReason.TIMEOUT
 
 
 async def test_stops_at_the_token_budget():
     expensive = ModelResponse(calls(call("echo", text="x")).message, Usage(900, 200))
     model = ScriptedModel([expensive, answer("never reached")])
-    state = await run("spend", model, ToolRegistry([Echo()]), Limits(max_tokens=1000))
+    state = await run("spend", model, ToolRegistry([Echo()]), Limits(max_tokens=1000), store=SQLiteEventStore())
     assert state.stop_reason is StopReason.TOKEN_BUDGET
     assert state.iteration == 1 and state.usage.total == 1100
 
@@ -105,13 +105,13 @@ async def test_model_failures_stop_cleanly(error, text):
         async def complete(self, messages, tools):
             raise error
 
-    state = await run("anything", Broken(), ToolRegistry())
+    state = await run("anything", Broken(), ToolRegistry(), store=SQLiteEventStore())
     assert state.stop_reason is StopReason.MODEL_ERROR and text in state.error
 
 
 async def test_steps_are_serializable_in_order():
     model = ScriptedModel([calls(call("echo", text="a"), call("echo", text="b")), answer("ab")])
-    state = await run("two calls", model, ToolRegistry([Echo()]))
+    state = await run("two calls", model, ToolRegistry([Echo()]), store=SQLiteEventStore())
     dicts = [s.to_dict() for s in state.steps]
     assert [d["index"] for d in dicts] == [0, 1, 2, 3]
     assert [d["kind"] for d in dicts] == ["model", "tool", "tool", "model"]
@@ -123,7 +123,7 @@ def event_types(store, state):
 
 
 async def test_events_for_a_run_with_one_tool_call():
-    store = InMemoryEventStore()
+    store = SQLiteEventStore()
     c = call("echo", text="hi")
     model = ScriptedModel([calls(c), answer("done")])
     state = await run("say hi", model, ToolRegistry([Echo()]), store=store)
@@ -147,7 +147,7 @@ async def test_events_for_a_run_with_one_tool_call():
 
 
 async def test_broken_arguments_are_logged_as_broken_not_empty():
-    store = InMemoryEventStore()
+    store = SQLiteEventStore()
     broken = ToolCall("c1", "echo", None, arguments_error="Expecting value")
     state = await run("go", ScriptedModel([calls(broken), answer("ok")]), ToolRegistry([Echo()]), store=store)
     events = store.read(state.session_id)
@@ -158,7 +158,7 @@ async def test_broken_arguments_are_logged_as_broken_not_empty():
 
 
 async def test_limits_are_saved_with_the_run():
-    store = InMemoryEventStore()
+    store = SQLiteEventStore()
     state = await run("go", ScriptedModel([answer("ok")]), ToolRegistry(), Limits(3, 4.5, 600), store=store)
     assert store.read(state.session_id)[0].limits.model_dump() == {
         "max_iterations": 3,
@@ -168,7 +168,7 @@ async def test_limits_are_saved_with_the_run():
 
 
 async def test_tool_error_is_recorded_as_a_failed_call():
-    store = InMemoryEventStore()
+    store = SQLiteEventStore()
     model = ScriptedModel([calls(call("boom")), answer("gave up")])
     state = await run("break it", model, ToolRegistry([Boom()]), store=store)
     failed = [e for e in store.read(state.session_id) if e.type == "tool_call_failed"]
@@ -182,7 +182,7 @@ async def test_model_error_ends_the_log_with_its_stop_reason():
         async def complete(self, messages, tools):
             raise ModelError("upstream 500")
 
-    store = InMemoryEventStore()
+    store = SQLiteEventStore()
     state = await run("anything", Broken(), ToolRegistry(), store=store)
     events = store.read(state.session_id)
     assert [e.type for e in events] == ["session_created", "model_call_requested", "session_completed"]
@@ -190,7 +190,7 @@ async def test_model_error_ends_the_log_with_its_stop_reason():
 
 
 async def test_max_iterations_stop_reason_is_in_the_log():
-    store = InMemoryEventStore()
+    store = SQLiteEventStore()
     model = ScriptedModel([calls(call("echo", text="a")), calls(call("echo", text="b")), answer("never")])
     state = await run("loop", model, ToolRegistry([Echo()]), Limits(max_iterations=2), store=store)
     assert store.read(state.session_id)[-1].stop_reason == "max_iterations"
@@ -203,29 +203,15 @@ async def test_timeout_still_closes_the_log():
         async def complete(self, messages, tools):
             await asyncio.sleep(5)
 
-    store = InMemoryEventStore()
+    store = SQLiteEventStore()
     state = await run("hang", Hang(), ToolRegistry(), Limits(timeout_s=0.05), store=store)
     last = store.read(state.session_id)[-1]
     assert (last.type, last.stop_reason) == ("session_completed", "timeout")
 
 
 async def test_runs_do_not_share_a_log_and_session_id_can_be_chosen():
-    store = InMemoryEventStore()
+    store = SQLiteEventStore()
     a = await run("a", ScriptedModel([answer("1")]), ToolRegistry(), store=store)
     b = await run("b", ScriptedModel([answer("2")]), ToolRegistry(), store=store, session_id="mine")
     assert a.session_id != b.session_id and b.session_id == "mine"
     assert store.read(a.session_id)[0].task == "a" and store.read("mine")[0].task == "b"
-
-
-async def test_sqlite_store_gets_the_same_events_as_memory(tmp_path):
-    c = call("echo", text="hi")  # one call object, so both runs see the same call id
-
-    def script():
-        return ScriptedModel([calls(c), answer("done")])
-
-    mem, db = InMemoryEventStore(), SQLiteEventStore(tmp_path / "e.db")
-    await run("t", script(), ToolRegistry([Echo()]), store=mem, session_id="s")
-    await run("t", script(), ToolRegistry([Echo()]), store=db, session_id="s")
-    strip = lambda events: [e.model_dump(exclude={"created_at"}) for e in events]
-    assert strip(db.read("s")) == strip(mem.read("s"))
-    db.close()

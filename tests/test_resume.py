@@ -21,7 +21,6 @@ from core.agent.resume import (
 from core.model.interface import Message, ModelProvider, ModelResponse, ToolCall, Usage
 from core.model.scripted import DemoModel, ScriptedModel, answer, calls
 from core.session import (
-    InMemoryEventStore,
     InvalidLogError,
     SequenceRewriteError,
     ModelCallCompleted,
@@ -84,13 +83,13 @@ class Plan(ModelProvider):
 
 async def finished_run(limits=Limits()):
     """(events, final state, last context the model saw) of an uninterrupted run."""
-    store, model = InMemoryEventStore(), Plan()
+    store, model = SQLiteEventStore(), Plan()
     state = await run("send a, b and c", model, ToolRegistry([Send([])]), limits, store=store, session_id="r")
     return store.read("r"), state, model.seen[-1]
 
 
 def cut(events, length):
-    store = InMemoryEventStore()
+    store = SQLiteEventStore()
     for e in events[:length]:
         store.append(e)
     return store
@@ -194,7 +193,7 @@ async def test_a_choice_only_applies_to_the_call_it_names():
 
 async def test_broken_arguments_are_not_run_as_an_empty_call_on_resume():
     broken = ToolCall("c1", "send", None, arguments_error="Expecting value")
-    full = InMemoryEventStore()
+    full = SQLiteEventStore()
     await run("go", ScriptedModel([calls(broken), answer("x")]), ToolRegistry([Send([])]), store=full, session_id="r")
     for length in (3, 4):  # before and after the call was started
         sent: list[str] = []
@@ -203,7 +202,7 @@ async def test_broken_arguments_are_not_run_as_an_empty_call_on_resume():
 
 
 async def test_a_log_from_before_limits_and_parse_errors_were_saved_can_be_resumed():
-    store, sent = InMemoryEventStore(), []
+    store, sent = SQLiteEventStore(), []
     store.append(SessionCreated(session_id="r", sequence_number=0, task="t", system_prompt="s"))
     store.append(ModelCallRequested(session_id="r", sequence_number=1, iteration=1, message_count=2))
     lost_error = {"id": "c1", "name": "send", "arguments": None}
@@ -261,7 +260,7 @@ async def test_only_one_of_two_resumers_wins(tmp_path):
 
 async def test_a_run_that_was_taken_over_stops_before_its_next_tool():
     """The original process was slow, not dead. Its next write fails, so it can't run anything more."""
-    store, sent = InMemoryEventStore(), []
+    store, sent = SQLiteEventStore(), []
 
     class TakenOver(Plan):
         async def complete(self, messages, tools):
@@ -377,8 +376,36 @@ async def test_cli_shows_the_run_id_before_the_run_starts(project, tmp_path, mon
 
     monkeypatch.setattr(cli, "build_model", lambda kind: Watching())
     db = tmp_path / "events.db"
-    assert await cli.main(["find", "--root", str(project), "--event-store", "sqlite", "--event-db", str(db)]) == 0
+    assert await cli.main(["find", "--root", str(project), "--event-db", str(db)]) == 0
     run_id = shown[0].split()[1]
     store = SQLiteEventStore(db)
     assert isinstance(store.read(run_id)[0], SessionCreated)
     store.close()
+
+
+async def test_cli_saves_and_resumes_runs_in_the_default_file(tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path)
+    sent: list[str] = []
+    monkeypatch.setattr(cli, "build_model", lambda kind: Plan())
+    monkeypatch.setattr(cli, "build_registry", lambda root: ToolRegistry([SafeSend(sent)]))
+    assert await cli.main(["send a, b and c"]) == 0
+    run_id = capsys.readouterr().out.split()[1]
+
+    store = SQLiteEventStore(tmp_path / "harness-events.db")
+    events = store.read(run_id)
+    assert events[-1].stop_reason == "final_answer"
+    for e in events[:5]:  # the same run under another id, interrupted
+        store.append(e.model_copy(update={"session_id": "cut"}))
+    store.close()
+
+    sent.clear()
+    assert await cli.main(["resume", "cut"]) == 0
+    assert sent == ["b", "c"] and "sent all" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("command", [["task"], ["resume", "r"]], ids=["run", "resume"])
+async def test_cli_reports_an_unusable_event_file(tmp_path, capsys, command):
+    db = tmp_path / "events.db"
+    db.write_text("this is not a database" * 100)
+    assert await cli.main([*command, "--event-db", str(db)]) == 2
+    assert "can't use event file" in capsys.readouterr().err
