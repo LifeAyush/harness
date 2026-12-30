@@ -8,7 +8,7 @@ from core.model.interface import Message, ModelError, ModelProvider, ModelRespon
 from core.session import InMemoryEventStore, SQLiteEventStore
 from core.model.scripted import DemoModel, ScriptedModel, answer, call, calls
 from core.tools.registry import ToolRegistry
-from tests.conftest import Boom, Echo, Slow
+from tests.conftest import DEMO_TASK, Boom, Echo, Slow
 
 
 def tool_results(model: ScriptedModel, turn: int) -> list[Message]:
@@ -27,13 +27,12 @@ async def test_answers_without_tools():
 
 async def test_phase1_example_trace(fs_registry):
     """docs/phase1.md §4: list, read, answer, against real files."""
-    state = await run("Find all Python files and tell me which contain FastAPI endpoints.", DemoModel(), fs_registry)
+    state = await run(DEMO_TASK, DemoModel(), fs_registry)
     assert state.stop_reason is StopReason.FINAL_ANSWER
     kinds = [(s.kind, s.data.get("name")) for s in state.steps]
     assert kinds[:2] == [("model", None), ("tool", "filesystem.list")]
     assert ("tool", "filesystem.read") in kinds and kinds[-1] == ("model", None)
-    assert "app/main.py" in state.answer and "app/users.py" in state.answer
-    assert "util.py" not in state.answer and ".venv" not in state.answer
+    assert state.answer.splitlines()[1:] == ["- app/mail.py: mail.send, mail.read", "- app/search.py: web.search"]
 
 
 async def test_tool_results_reach_the_model_with_their_call_ids():

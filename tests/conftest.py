@@ -9,15 +9,20 @@ from core.tools.interface import Tool, ToolResult
 from core.tools.registry import ToolRegistry
 
 
+DEMO_TASK = "Find the Python files outside tests/ that define tools the model can call, and list each tool's name."
+
+
 @pytest.fixture()
 def project(tmp_path: Path) -> Path:
-    """A small project: two FastAPI modules, one plain module, and noise that must be skipped."""
-    (tmp_path / "app").mkdir()
-    (tmp_path / "app" / "main.py").write_text("from fastapi import FastAPI\napp = FastAPI()\n\n@app.get('/health')\ndef health():\n    return {}\n")
-    (tmp_path / "app" / "users.py").write_text("from fastapi import APIRouter\nrouter = APIRouter()\n\n@router.post('/users')\ndef create():\n    ...\n")
+    """A small project: two modules that define tools, two that don't, and noise that must be skipped."""
+    for name in ("app", "tests", ".venv"):
+        (tmp_path / name).mkdir()
+    (tmp_path / "app" / "base.py").write_text("class Tool(ABC):\n    name = 'not a tool'\n\nclass ToolProvider(ABC):\n    name = 'nor this'\n")
+    (tmp_path / "app" / "mail.py").write_text('class Send(Tool, Base):\n    """Sends."""\n\n    name = "mail.send"\n\nclass Read(Tool):\n    name = "mail.read"\n')
+    (tmp_path / "app" / "search.py").write_text("class Search(Tool):\n    name = 'web.search'\n")
     (tmp_path / "app" / "util.py").write_text("def add(a, b):\n    return a + b\n")
-    (tmp_path / ".venv").mkdir()
-    (tmp_path / ".venv" / "site.py").write_text("@app.get('/ignored')\n")
+    (tmp_path / "tests" / "fakes.py").write_text("class Fake(Tool):\n    name = 'fake'\n")
+    (tmp_path / ".venv" / "site.py").write_text("class Vendored(Tool):\n    name = 'ignored'\n")
     (tmp_path / "README.md").write_text("# demo\n")
     return tmp_path
 

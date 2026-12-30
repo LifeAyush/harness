@@ -1,6 +1,6 @@
 """Run one task from the terminal and print the trace.
 
-  python -m apps.cli "Find all Python files and tell me which contain FastAPI endpoints" --root .
+  python -m apps.cli "Find the Python files that define tools, and list each tool's name" --root .
 
 With --event-store sqlite, an interrupted run can be carried on:
 

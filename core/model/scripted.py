@@ -2,8 +2,7 @@
 
 ScriptedModel replays a fixed list of turns, for tests. DemoModel follows a
 hard-coded plan for the example task in docs/phase1.md (find the Python files
-that define FastAPI endpoints), so the whole harness can be run end to end
-without an LLM. Neither one reasons: they stand in for a model so the loop,
+that define tools), so the whole harness can be run end to end without an LLM. Neither one reasons: they stand in for a model so the loop,
 the registry and the tools can be exercised for real.
 """
 
@@ -66,14 +65,20 @@ class ScriptedModel(ModelProvider):
         return resp
 
 
-ROUTE = re.compile(r"@(?:\w+)\.(?:get|post|put|patch|delete|websocket)\(|APIRouter\(|FastAPI\(")
+# A top-level class with Tool among its bases, and the name set in its body.
+TOOL = re.compile(r"""^class \w+\([^)\n]*\bTool\b[^)\n]*\):\n(?:[ \t].*\n|\n)*?[ \t]+name\s*=\s*["']([^"'\n]+)["']""", re.M)
+MAX_READS = 50
+
+
+def _is_test(path: str) -> bool:
+    return "tests" in path.split("/")[:-1]
 
 
 class DemoModel(ModelProvider):
     """Deterministic stand-in for the docs/phase1.md example.
 
-    Turn 1 lists *.py files. Turn 2 reads them. Turn 3 answers with the files
-    whose source defines FastAPI apps, routers or routes.
+    Turn 1 lists *.py files. Turn 2 reads those outside tests/. Turn 3 answers
+    with the files whose source defines tools, and the tools' names.
     """
 
     name = "demo"
@@ -86,19 +91,21 @@ class DemoModel(ModelProvider):
         if not listed:
             reply = calls(call("filesystem.list", pattern="**/*.py"))
         elif not reads:
-            files = [line for line in (listed[-1].content or "").splitlines() if line.endswith(".py")]
+            lines = (listed[-1].content or "").splitlines()
+            files = [line for line in lines if line.endswith(".py") and not _is_test(line)]
             if not files:
-                reply = answer("There are no Python files under the root.")
+                reply = answer("There are no Python files outside tests/ under the root.")
             else:
-                reply = calls(*(call("filesystem.read", path=f) for f in files[:20]))
+                reply = calls(*(call("filesystem.read", path=f) for f in files[:MAX_READS]))
         else:
             hits = []
             for m in reads:
                 path, _, body = (m.content or "").partition("\n")
-                if ROUTE.search(body):
-                    hits.append(path.removeprefix("# "))
+                names = TOOL.findall(body)
+                if names:
+                    hits.append(f"- {path.removeprefix('# ')}: {', '.join(names)}")
             if hits:
-                reply = answer("These files define FastAPI endpoints:\n" + "\n".join(f"- {h}" for h in hits))
+                reply = answer("These files define tools the model can call:\n" + "\n".join(hits))
             else:
-                reply = answer("None of the Python files define FastAPI endpoints.")
+                reply = answer("None of the Python files outside tests/ define tools the model can call.")
         return ModelResponse(reply.message, _usage(messages, reply.message), reply.finish_reason)

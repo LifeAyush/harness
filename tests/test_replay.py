@@ -14,7 +14,7 @@ from core.session import (
     replay,
 )
 from core.tools.registry import ToolRegistry
-from tests.conftest import Boom, Echo
+from tests.conftest import DEMO_TASK, Boom, Echo
 
 
 def live_result(state) -> dict:
@@ -42,11 +42,11 @@ def replayed_result(r) -> dict:
 
 async def test_replay_equals_original_for_demo_run(fs_registry):
     store = InMemoryEventStore()
-    state = await run("Find all Python files and tell me which contain FastAPI endpoints.", DemoModel(), fs_registry, store=store)
+    state = await run(DEMO_TASK, DemoModel(), fs_registry, store=store)
     replayed = replay(store, state.session_id)
     assert replayed_result(replayed) == live_result(state)
     assert replayed.run_id == state.session_id
-    assert "app/main.py" in replayed.answer
+    assert "app/mail.py" in replayed.answer
 
 
 async def test_replay_equals_original_for_scripted_run_with_tools():
@@ -119,7 +119,7 @@ async def test_replay_keeps_broken_tool_arguments(tmp_path):
 async def test_replay_from_a_reopened_sqlite_file(tmp_path, fs_registry):
     db = tmp_path / "events.db"
     store = SQLiteEventStore(db)
-    state = await run("Find all Python files and tell me which contain FastAPI endpoints.", DemoModel(), fs_registry, store=store)
+    state = await run(DEMO_TASK, DemoModel(), fs_registry, store=store)
     store.close()
     reopened = SQLiteEventStore(db)
     try:
